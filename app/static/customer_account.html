@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>حساب مشتری</title>
+  <style>
+    body { font: 1rem/1.7 system-ui, sans-serif; max-width: 28rem; margin: 3rem auto; padding: 0 1rem; color: #222; }
+    form, label { display: grid; gap: .35rem; }
+    form { gap: .9rem; }
+    section { margin-top: 1.5rem; }
+    nav { display: flex; gap: .5rem; }
+    input, button { font: inherit; padding: .45rem .65rem; }
+    button { cursor: pointer; }
+    button[aria-pressed=true] { font-weight: bold; border-color: #444; }
+    [hidden] { display: none; }
+  </style>
+  <script src="/account/client.js?v=customer-signup-8" defer></script>
+</head>
+<body>
+  <main>
+    <h1>حساب مشتری</h1>
+    <p><a href="/shop">فروشگاه</a></p>
+    <nav id="account-nav" aria-label="حساب مشتری">
+      <button id="show-login" type="button" aria-pressed="true">ورود</button>
+      <button id="show-signup" type="button" aria-pressed="false">ثبت‌نام</button>
+      <button id="show-code" type="button" aria-pressed="false">وارد کردن کد ایمیل</button>
+    </nav>
+    <p id="feedback" role="status" aria-live="polite"></p>
+    <section id="confirmation" hidden>
+      <h2>تأیید ایمیل</h2>
+      <p>برای تکمیل ثبت‌نام، دکمهٔ زیر را بزنید.</p>
+      <button id="confirm-email" type="button">تأیید ایمیل</button>
+    </section>
+    <section id="login" aria-labelledby="login-heading">
+      <h2 id="login-heading">ورود</h2>
+      <form id="login-form" method="post">
+        <label>شماره موبایل یا ایمیل<input name="identifier" dir="ltr" autocomplete="username" required maxlength="254"></label>
+        <label>رمز<input type="password" name="password" dir="ltr" autocomplete="current-password" required></label>
+        <button type="submit">ورود به حساب</button>
+        <button id="request-login-code" type="button">درخواست کد ورود با ایمیل</button>
+      </form>
+    </section>
+    <section id="signup" hidden aria-labelledby="signup-heading">
+      <h2 id="signup-heading">ثبت‌نام</h2>
+      <form id="signup-form" method="post">
+        <label>نام کاربری<input name="username" dir="auto" autocomplete="nickname" required></label>
+        <label>شماره موبایل<input type="tel" name="mobile" dir="ltr" autocomplete="tel-national" inputmode="numeric"
+                                 required pattern="[0۰٠][9۹٩][0-9۰-۹٠-٩]{9}" maxlength="11"></label>
+        <label>ایمیل (اختیاری)<input type="email" name="email" dir="ltr" autocomplete="email" maxlength="254"></label>
+        <label>رمز عبور<input type="password" name="password" dir="ltr" autocomplete="new-password" required
+                              minlength="4" aria-describedby="signup-password-hint"></label>
+        <small id="signup-password-hint">حداقل ۴ نویسه</small>
+        <button type="submit">ساخت حساب</button>
+      </form>
+    </section>
+    <section id="code" hidden aria-labelledby="code-heading">
+      <h2 id="code-heading">وارد کردن کد ایمیل</h2>
+      <form id="code-form" method="post">
+        <label>ایمیل<input type="email" name="email" dir="ltr" autocomplete="email" required maxlength="254"></label>
+        <label>کد یک‌بارمصرف<input type="text" name="code" dir="ltr" inputmode="numeric" autocomplete="one-time-code"
+                                  required pattern="[0-9]{6,10}" maxlength="10"></label>
+        <button type="submit">تأیید و ورود</button>
+      </form>
+    </section>
+    <section id="profile" hidden aria-labelledby="profile-heading">
+      <h2 id="profile-heading">حساب شما</h2>
+      <p id="profile-name"></p>
+      <p><bdi id="profile-contact"></bdi></p>
+      <div id="email-verification" hidden>
+        <p id="email-verification-status"></p>
+        <form id="email-verification-request">
+          <label>ایمیل<input type="email" name="email" dir="ltr" autocomplete="email" required maxlength="254"></label>
+          <button type="submit">ارسال کد ایمیل</button>
+        </form>
+        <form id="email-verification-confirm" hidden>
+          <label>کد تأیید<input name="code" dir="ltr" inputmode="numeric" autocomplete="one-time-code" required pattern="[0-9]{6}" maxlength="6"></label>
+          <button type="submit">تأیید ایمیل</button>
+        </form>
+      </div>
+      <button id="logout" type="button">خروج</button>
+    </section>
+  </main>
+</body>
+</html>

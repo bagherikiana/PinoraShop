@@ -1,0 +1,38 @@
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.token
+*.key
+*.pem
+*.p12
+*.pfx
+
+# Local runtimes and generated files
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+node_modules/
+*.log
+*.dump
+*.sqlite
+*.sqlite3
+*.db
+~$*.docx
+
+# Local secret stores and credentials
+.envrc
+.envrc.*
+*.passkey
+*.secret
+*.jks
+*.keystore
+id_rsa
+id_ed25519
+credentials.json
+secrets.json
+.npmrc
+.pypirc

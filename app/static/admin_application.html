@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>درخواست دسترسی مدیریت</title>
+  <style>
+    body { margin: 2rem auto; max-width: 32rem; padding: 0 1rem; font: 1.1rem/1.7 system-ui, sans-serif; }
+    label, input { display: block; }
+    input, button { box-sizing: border-box; font: inherit; padding: .55rem; }
+    input { width: 100%; margin: .25rem 0 .8rem; }
+    button { cursor: pointer; }
+    [hidden] { display: none !important; }
+  </style>
+  <script src="/admin/apply/client.js" defer></script>
+</head>
+<body>
+  <main>
+    <h1>درخواست دسترسی مدیریت</h1>
+    <p id="status" role="status"></p>
+    <form id="application" hidden>
+      <label>نام<input name="name" autocomplete="name" required maxlength="120"></label>
+      <label>شماره موبایل<input name="mobile" type="tel" autocomplete="tel-national" dir="ltr" inputmode="numeric" required maxlength="11"></label>
+      <button type="submit">ارسال درخواست</button>
+    </form>
+    <button id="refresh" type="button" hidden>بررسی وضعیت</button>
+    <button id="retry" type="button" hidden>تلاش دوباره برای ارسال به مدیران</button>
+    <p id="telegram" hidden><a id="telegram-link" rel="noreferrer" target="_blank">اتصال تلگرام</a></p>
+    <form id="finish" hidden>
+      <label>نام کاربری<input name="username" required dir="ltr" autocomplete="username" minlength="3" maxlength="32" pattern="[a-z][a-z0-9_\-]{2,31}"></label>
+      <label>رمز ورود<input name="password" type="password" required dir="ltr" autocomplete="new-password" minlength="12" maxlength="128"></label>
+      <button type="submit">فعال‌سازی حساب</button>
+    </form>
+    <p id="panel" hidden><a href="/admin/orders">ورود به پنل</a></p>
+  </main>
+</body>
+</html>

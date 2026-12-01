@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>فروشگاه PINORA</title>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, sans-serif; color: #20233d; background: #f8f8fb; }
+    body { max-width: 55rem; margin: 3rem auto; padding: 0 1rem; line-height: 1.7; }
+    header, .row { display: flex; justify-content: space-between; align-items: baseline; gap: .8rem; flex-wrap: wrap; }
+    main { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 1rem; align-items: start; }
+    section { background: white; padding: 1.1rem 1.3rem; border: 1px solid #dadee8; border-radius: .7rem; }
+    article + article, #receipt { border-block-start: 1px solid #dadee8; margin-block-start: 1rem; padding-block-start: 1rem; }
+    form, label { display: grid; gap: .55rem; margin-block: .7rem; }
+    button, input, textarea { font: inherit; padding: .4rem .65rem; }
+    button { cursor: pointer; }
+    button[type=submit], #continue { background: #343660; color: white; border: 1px solid #343660; border-radius: .35rem; }
+    button:disabled { opacity: .55; cursor: default; }
+    [hidden] { display: none !important; }
+    @media (max-width: 42rem) { main { grid-template-columns: 1fr; } }
+  </style>
+  <script src="/shop/client.js?v=3" defer></script>
+</head>
+<body>
+  <header>
+    <h1>فروشگاه PINORA</h1>
+    <div><a id="account-link" href="/account?next=shop">حساب مشتری</a> <button id="shop-logout" hidden>خروج</button></div>
+  </header>
+  <main>
+    <section aria-labelledby="catalog-heading">
+      <h2 id="catalog-heading">محصولات</h2>
+      <div id="catalog"></div>
+    </section>
+    <section aria-labelledby="cart-heading">
+      <h2 id="cart-heading">سبد خرید</h2>
+      <ul id="cart"></ul>
+      <p id="total"></p>
+      <p id="shop-feedback" role="status" aria-live="polite"></p>
+      <button id="continue" disabled>ادامهٔ ثبت سفارش</button>
+      <form id="checkout-form" hidden method="post">
+        <label>نام گیرنده<input name="customerName" autocomplete="shipping name" required maxlength="160"></label>
+        <label>نشانی تحویل<textarea name="address" autocomplete="shipping street-address" required maxlength="1000" rows="3"></textarea></label>
+        <button type="submit">ثبت سفارش برای بررسی</button>
+      </form>
+      <div id="receipt" hidden>
+        <h3>وضعیت سفارش</h3>
+        <p>کد پیگیری <bdi id="order-code"></bdi></p>
+        <p id="order-status"></p>
+        <p id="payment-status" hidden>درگاه پرداخت هنوز به فروشگاه متصل نیست.</p>
+        <button id="refresh-order">بررسی دوبارهٔ وضعیت</button>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
