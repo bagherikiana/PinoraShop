@@ -1,0 +1,567 @@
+{
+  "name": "01 - ثبت و اعتبارسنجی سفارش",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "shop/orders/submit",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "80797439-aada-4531-a71f-3c80f764eda4",
+      "name": "دریافت سفارش",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "72e7b070-c779-4669-b136-5d9fff949586"
+    },
+    {
+      "parameters": {
+        "jsCode": "const input = $('دریافت سفارش').first().json;\nconst body = input.body ?? input;\nconst errors = [];\nconst orderCode = typeof body.orderCode === 'string' ? body.orderCode.trim() : '';\nconst customerName = typeof body.customerName === 'string' ? body.customerName.trim() : '';\nconst address = typeof body.address === 'string' ? body.address.trim() : '';\nconst items = Array.isArray(body.items) ? body.items : [];\nconst amount = body.amount === undefined || body.amount === null ? null : Number(body.amount);\nif (!orderCode) errors.push('orderCode');\nif (!customerName) errors.push('customerName');\nif (!address) errors.push('address');\nif (items.length === 0) errors.push('items');\nif (amount !== null && (!Number.isSafeInteger(amount) || amount < 0)) errors.push('amount');\nreturn [{json:{isValid:errors.length===0,errors,order:{orderCode,customer:{name:customerName,address},items,submittedAmount:amount,status:'pending_confirmation'}}}];"
+      },
+      "id": "3f8866e7-5b0a-4daf-8005-c663dad0984f",
+      "name": "اعتبارسنجی سفارش",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        816,
+        32
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.isValid }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "8272cc5b-5e9c-4db5-bd59-a384ed5a089d",
+      "name": "آیا سفارش کامل است؟",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1040,
+        32
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ $('ثبت سفارش در Supabase').first().json.result }}",
+        "options": {
+          "responseCode": "={{ $('ثبت سفارش در Supabase').first().json.result.httpStatus ?? ($('ثبت سفارش در Supabase').first().json.result.created ? 201 : 200) }}"
+        }
+      },
+      "id": "191de7c1-8907-4c4b-9514-810899dd9b65",
+      "name": "پاسخ سفارش ثبت‌شده",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        2688,
+        -400
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ { ok: false, code: 'INVALID_ORDER', missingFields: $json.errors } }}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "id": "ebc61ba3-14ba-4952-bb39-59200b1ed01c",
+      "name": "پاسخ ورودی ناقص",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        2128,
+        96
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT public.create_checkout_order($1::jsonb, $2::text) AS result;",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [JSON.stringify($json.order), typeof $('دریافت سفارش').first().json.headers?.['x-customer-session'] === 'string' ? $('دریافت سفارش').first().json.headers['x-customer-session'] : ''] }}"
+        }
+      },
+      "id": "f255d789-386c-4569-9e47-a1ab193ab97d",
+      "name": "ثبت سفارش در Supabase",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        1344,
+        -352
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT m.chat_id, m.message_id, o.order_code, o.customer->>'name' AS customer_name,\n       o.total_amount_toman, o.status\nFROM public.order_telegram_messages m\nJOIN public.orders o ON o.id = m.order_id\nWHERE o.id = $1::bigint AND o.status IN ('approved', 'rejected')",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [$('ثبت سفارش در Supabase').first().json.result.id] }}"
+        }
+      },
+      "id": "b114a2d0-0ade-472c-8d49-7e050a605423",
+      "name": "بررسی تصمیم هم‌زمان",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        2688,
+        -208
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "editMessageText",
+        "chatId": "={{ String($json.chat_id) }}",
+        "messageId": "={{ String($json.message_id) }}",
+        "replyMarkup": "inlineKeyboard",
+        "text": "={{ ['سفارش ' + $json.order_code, 'نام مشتری: ' + $json.customer_name, 'جمع کل: ' + $json.total_amount_toman + ' تومان', 'وضعیت: ' + ($json.status === 'approved' ? '✅ تأیید شد' : '❌ رد شد')].join('\\n').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }}",
+        "inlineKeyboard": {
+          "rows": []
+        },
+        "additionalFields": {
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "fa416d97-12d8-470d-a5c3-ad0a15f4df5b",
+      "name": "برداشتن دکمه‌ها پس از ثبت پیام",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2912,
+        -208
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1000,
+      "webhookId": "549a937a-3a6b-4fb9-b477-50f0ea9ce3e7",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT EXISTS (\n    SELECT 1 FROM public.inbound_webhook_tokens\n    WHERE endpoint = 'orders' AND active\n      AND $1::text ~ '^[A-Za-z0-9_-]{43}$'\n      AND token_sha256 = encode(sha256(convert_to($1::text, 'UTF8')), 'hex')\n) AS authorized",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [typeof $json.headers?.['x-shop-token'] === 'string' && $json.headers['x-shop-token'].length === 43 ? $json.headers['x-shop-token'] : '-'] }}"
+        }
+      },
+      "id": "7d4b315c-a6b4-4b06-b10c-4f5511b913a3",
+      "name": "اعتبارسنجی توکن سایت",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        288,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.authorized }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "40358ff5-b03b-42cc-b3c2-04cba4e2a65c",
+      "name": "توکن سایت معتبر است؟",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        512,
+        128
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={ \"ok\": false, \"code\": \"UNAUTHORIZED_WEBHOOK\" }",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "13a02127-bf89-4078-b8bb-03b6534bf3a2",
+      "name": "پاسخ دسترسی نامعتبر",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        912,
+        96
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT chat_id FROM public.claim_order_telegram_recipients($1::bigint)",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [$('ثبت سفارش در Supabase').first().json.result.id ?? null] }}"
+        }
+      },
+      "id": "78f45820-fa2b-4b05-93bf-6b66f7b96531",
+      "name": "خواندن مدیران فعال برای سفارش",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        1568,
+        -352
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ Boolean($json.chat_id) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "f5d23a58-59dc-42c3-9db3-4b14e6d33196",
+      "name": "مدیر برای اطلاع‌رسانی هست؟",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1792,
+        -352
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ String($json.chat_id) }}",
+        "text": "={{ ('سفارش جدید ثبت شد\\nکد سفارش: ' + $('اعتبارسنجی سفارش').first().json.order.orderCode + '\\nنام مشتری: ' + $('اعتبارسنجی سفارش').first().json.order.customer.name + '\\nجمع کل: ' + $('ثبت سفارش در Supabase').first().json.result.totalAmountToman + ' تومان').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "✅ تأیید سفارش",
+                    "additionalFields": {
+                      "callback_data": "={{ 'approve:' + $('ثبت سفارش در Supabase').first().json.result.id }}"
+                    }
+                  },
+                  {
+                    "text": "❌ رد سفارش",
+                    "additionalFields": {
+                      "callback_data": "={{ 'reject:' + $('ثبت سفارش در Supabase').first().json.result.id }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "d4b89acc-bdb1-417a-894f-ab50da6ffbc9",
+      "name": "ارسال اعلان به مدیران فعال",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        2016,
+        -400
+      ],
+      "webhookId": "fa3c2db2-8456-43f0-8152-24ac1b874f9c",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const receipts = $input.all().flatMap(({json}) => {\n  const message = json.result ?? json;\n  if (json.error || !message.chat?.id || !message.message_id) return [];\n  return [{chat_id: String(message.chat.id), message_id: String(message.message_id)}];\n});\nreturn [{json:{receipts}}];"
+      },
+      "id": "82035e25-b2af-49f3-88d7-a4375e424c04",
+      "name": "جمع‌کردن شناسه‌های پیام",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2240,
+        -400
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH inserted AS (\n  INSERT INTO public.order_telegram_messages (order_id, chat_id, message_id)\n  SELECT $1::bigint, r.chat_id, r.message_id\n  FROM jsonb_to_recordset($2::jsonb) AS r(chat_id bigint, message_id bigint)\n  ON CONFLICT (chat_id, message_id) DO NOTHING\n  RETURNING 1\n)\nSELECT count(*) AS saved FROM inserted",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [$('ثبت سفارش در Supabase').first().json.result.id, JSON.stringify($json.receipts)] }}"
+        }
+      },
+      "id": "75fd1d03-32fd-4ad2-8a62-3f5aac344fd8",
+      "name": "ثبت شناسه پیام مدیران",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        2464,
+        -400
+      ]
+    }
+  ],
+  "connections": {
+    "اعتبارسنجی سفارش": {
+      "main": [
+        [
+          {
+            "node": "آیا سفارش کامل است؟",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "آیا سفارش کامل است؟": {
+      "main": [
+        [
+          {
+            "node": "ثبت سفارش در Supabase",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "پاسخ ورودی ناقص",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "بررسی تصمیم هم‌زمان": {
+      "main": [
+        [
+          {
+            "node": "برداشتن دکمه‌ها پس از ثبت پیام",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "دریافت سفارش": {
+      "main": [
+        [
+          {
+            "node": "اعتبارسنجی توکن سایت",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "اعتبارسنجی توکن سایت": {
+      "main": [
+        [
+          {
+            "node": "توکن سایت معتبر است؟",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "توکن سایت معتبر است؟": {
+      "main": [
+        [
+          {
+            "node": "اعتبارسنجی سفارش",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "پاسخ دسترسی نامعتبر",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ثبت سفارش در Supabase": {
+      "main": [
+        [
+          {
+            "node": "خواندن مدیران فعال برای سفارش",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "خواندن مدیران فعال برای سفارش": {
+      "main": [
+        [
+          {
+            "node": "مدیر برای اطلاع‌رسانی هست؟",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "مدیر برای اطلاع‌رسانی هست؟": {
+      "main": [
+        [
+          {
+            "node": "ارسال اعلان به مدیران فعال",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "پاسخ سفارش ثبت‌شده",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ارسال اعلان به مدیران فعال": {
+      "main": [
+        [
+          {
+            "node": "جمع‌کردن شناسه‌های پیام",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "جمع‌کردن شناسه‌های پیام": {
+      "main": [
+        [
+          {
+            "node": "ثبت شناسه پیام مدیران",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ثبت شناسه پیام مدیران": {
+      "main": [
+        [
+          {
+            "node": "پاسخ سفارش ثبت‌شده",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "بررسی تصمیم هم‌زمان",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true,
+    "saveExecutionProgress": false,
+    "saveManualExecutions": false,
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "errorWorkflow": "8R0KdfkdVPZ40F49"
+  },
+  "nodeGroups": [
+    {
+      "id": "6248ede1-cec5-461f-9047-d9ddf6b9669a",
+      "name": "اعتبارسنجی سفارش",
+      "nodeIds": [
+        "3f8866e7-5b0a-4daf-8005-c663dad0984f",
+        "8272cc5b-5e9c-4db5-bd59-a384ed5a089d"
+      ],
+      "description": "ورودی را بررسی می‌کند و سفارش ناقص را به پاسخ خطا می‌فرستد."
+    },
+    {
+      "id": "31b1aa1d-22e9-4e55-b3a8-5049807dc93f",
+      "name": "ثبت و اعلان سفارش",
+      "nodeIds": [
+        "f255d789-386c-4569-9e47-a1ab193ab97d",
+        "191de7c1-8907-4c4b-9514-810899dd9b65",
+        "b114a2d0-0ade-472c-8d49-7e050a605423",
+        "fa416d97-12d8-470d-a5c3-ad0a15f4df5b",
+        "78f45820-fa2b-4b05-93bf-6b66f7b96531",
+        "f5d23a58-59dc-42c3-9db3-4b14e6d33196",
+        "d4b89acc-bdb1-417a-894f-ab50da6ffbc9",
+        "82035e25-b2af-49f3-88d7-a4375e424c04",
+        "75fd1d03-32fd-4ad2-8a62-3f5aac344fd8"
+      ],
+      "description": "سفارش را ذخیره، شناسه هر اعلان را ثبت و در صورت تصمیم هم‌زمان دکمه‌ها را حذف می‌کند."
+    },
+    {
+      "id": "9a1fff3e-ab9b-407f-bb5f-7f68bde6539f",
+      "name": "احراز هویت وب‌هوک",
+      "nodeIds": [
+        "7d4b315c-a6b4-4b06-b10c-4f5511b913a3",
+        "40358ff5-b03b-42cc-b3c2-04cba4e2a65c"
+      ],
+      "description": "توکن درخواست سایت را با هش خصوصی Supabase تطبیق می‌دهد."
+    }
+  ],
+  "tags": []
+}

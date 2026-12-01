@@ -1,0 +1,113 @@
+{
+  "name": "06 - ثبت و هشدار خطای ورک‌فلوها",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "c1087c5c-f2f7-4598-83ea-9782b49cd667",
+      "name": "دریافت خطای n8n",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const src = $input.first().json;\nconst error = src.execution?.error ?? src.trigger?.error ?? {};\nconst field = (value, fallback, limit) => typeof value === 'string' && value.trim()\n  ? value.replace(/[\\r\\n\\t]/g, ' ').trim().slice(0,limit) : fallback;\nconst kind = typeof error.name === 'string' && /^[a-zA-Z][a-zA-Z0-9_]{0,49}$/.test(error.name)\n  ? error.name : 'WorkflowError';\nconst id = String(src.execution?.id ?? '');\nreturn [{json:{\n  workflow_id: field(src.workflow?.id,'unknown',64),\n  workflow_name: field(src.workflow?.name,'Unknown workflow',160),\n  execution_id: /^\\d{1,30}$/.test(id) ? id : '',\n  node_name: field(src.execution?.lastNodeExecuted, '', 120),\n  error_kind: kind\n}}];"
+      },
+      "id": "3732d054-b352-4690-ac85-f452627e3c96",
+      "name": "انتخاب اطلاعات خطا",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH payload AS (SELECT $1::jsonb AS data), recorded AS (\n    INSERT INTO public.workflow_incidents (workflow_id, workflow_name, source_execution_id, node_name, error_kind)\n    SELECT data->>'workflow_id', data->>'workflow_name',\n           NULLIF(data->>'execution_id', ''), NULLIF(data->>'node_name', ''), data->>'error_kind'\n    FROM payload\n    ON CONFLICT (workflow_id, source_execution_id) DO NOTHING\n    RETURNING id, workflow_name, node_name, error_kind\n)\nSELECT a.external_id AS chat_id, r.id::text AS incident_id, r.workflow_name, r.node_name, r.error_kind\nFROM recorded r\nCROSS JOIN public.admin_identities a\nWHERE a.channel='telegram' AND a.active AND a.external_id ~ '^[1-9][0-9]{0,15}$'",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [JSON.stringify($json)] }}"
+        }
+      },
+      "id": "33f39b26-e07e-4f68-b645-6ad5abb4c9a5",
+      "name": "ثبت خطا و خواندن مدیران فعال",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ String($json.chat_id) }}",
+        "text": "={{ ['خطای ورک‌فلو · ' + $json.incident_id, 'ورک‌فلو: ' + $json.workflow_name, 'مرحله: ' + ($json.node_name || 'نامشخص'), 'نوع خطا: ' + $json.error_kind].join('\\n').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "a4cbac12-889e-4ccf-b0ec-cbef274567d4",
+      "name": "هشدار خطا برای مدیران",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        720,
+        0
+      ],
+      "webhookId": "53ee2103-8291-470b-bfa8-e6a26432f837",
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "دریافت خطای n8n": {
+      "main": [
+        [
+          {
+            "node": "انتخاب اطلاعات خطا",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "انتخاب اطلاعات خطا": {
+      "main": [
+        [
+          {
+            "node": "ثبت خطا و خواندن مدیران فعال",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ثبت خطا و خواندن مدیران فعال": {
+      "main": [
+        [
+          {
+            "node": "هشدار خطا برای مدیران",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "availableInMCP": true
+  },
+  "nodeGroups": [],
+  "tags": []
+}

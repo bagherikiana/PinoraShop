@@ -1,0 +1,487 @@
+{
+  "name": "07-کد ایمیل حساب مشتری",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "triggerAtMinute": 8
+            }
+          ]
+        }
+      },
+      "id": "f0b08fc5-6d53-4b1a-933a-2f34a93c3ed6",
+      "name": "بررسی مجدد صف هر ساعت",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        512,
+        464
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT email, purpose, lease_id FROM public.claim_customer_email()",
+        "options": {}
+      },
+      "id": "ef07ac0b-007a-4271-a00c-cadad122cc87",
+      "name": "برداشت درخواست از Supabase",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        1072,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://project-ref.supabase.co/auth/v1/admin/generate_link",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpTemplatedCustomAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ type: 'magiclink', email: $json.email }) }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "timeout": 12000
+        }
+      },
+      "id": "31c43b96-d5e5-4041-9d5b-2cfb0e946c44",
+      "name": "تولید کد در Supabase",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1296,
+        560
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ /^[0-9]{6,10}$/.test($json.email_otp ?? '') && !$json.error }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "cdce6c70-7c68-4f05-b75d-65a78eae880a",
+      "name": "بررسی کد تأیید",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1520,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "sender@example.com",
+        "toEmail": "={{ $('برداشت درخواست از Supabase').first().json.email }}",
+        "subject": "کد یک‌بارمصرف حساب AI Cartel",
+        "emailFormat": "text",
+        "text": "={{ 'کد یک‌بارمصرف حساب شما: ' + $json.email_otp }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "466ebf22-e976-47be-b00d-c95ac3175e82",
+      "name": "ارسال کد به مشتری",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1744,
+        496
+      ],
+      "webhookId": "c8e584b3-06bc-4e02-95d0-c9ec9703cd74",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT state FROM public.finish_customer_email($1::uuid, $2::text)",
+        "options": {
+          "queryReplacement": "={{ [ $('برداشت درخواست از Supabase').first().json.lease_id, Array.isArray($json.accepted) && $json.accepted.length > 0 && !$json.error ? 'SENT' : ($('ارسال کد به مشتری').isExecuted ? 'DELIVERY_FAILED' : 'GENERATE_FAILED') ] }}"
+        }
+      },
+      "id": "e2283e90-0227-41ea-83d6-ad478a8abd56",
+      "name": "ثبت نتیجه در Supabase",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        1968,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "customer/email-verification",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "a6ab4c28-9610-425a-b647-744c6dc5ed7b",
+      "name": "درخواست ارسال کد از سایت",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        -16
+      ],
+      "webhookId": "cced162d-4c00-4c83-a638-64cafdbd5d2b"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH input AS (\n    SELECT CASE WHEN $1::text ~ '^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$'\n                THEN $1::text END AS request_id\n)\nSELECT request_id, (request_id IS NOT NULL AND EXISTS (\n    SELECT 1 FROM public.inbound_webhook_tokens\n    WHERE endpoint='customer-email-verification' AND active AND $2::text ~ '^[A-Za-z0-9_-]{43}$'\n      AND token_sha256=encode(sha256(convert_to($2::text,'UTF8')),'hex')\n))::text AS authorized FROM input;",
+        "options": {
+          "queryReplacement": "={{ [String($json.body?.id ?? '').slice(0,37),String($json.headers?.['x-shop-token'] ?? '').slice(0,44)] }}"
+        }
+      },
+      "id": "566d8fc4-075e-4b70-b559-1eeefbb398c7",
+      "name": "بررسی کلید و شناسه درخواست",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        288,
+        -16
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.authorized }}",
+              "rightValue": "true",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "7a72b88a-0a23-4966-b6e6-bb0b13bc71a7",
+      "name": "درخواست سایت معتبر است؟",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        512,
+        -16
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"accepted\":true}",
+        "options": {
+          "responseCode": 202
+        }
+      },
+      "id": "058bb1a3-6bdc-4d99-aaca-b36c9c66f46f",
+      "name": "پذیرش ارسال",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        736,
+        -112
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"accepted\":false}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "8c4c21b2-0bba-4822-a7b9-a117892824b2",
+      "name": "رد ارسال نامعتبر",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        736,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT * FROM public.claim_customer_email_verification($1::uuid);",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [$json.request_id ?? null] }}"
+        }
+      },
+      "id": "a3f1bb6d-2aaf-4ad1-a6ee-6d287fa31feb",
+      "name": "تولید کد تصادفی و برداشت درخواست",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        1296,
+        32
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "sender@example.com",
+        "toEmail": "={{ $json.email }}",
+        "subject": "کد تأیید ایمیل Pinora",
+        "emailFormat": "text",
+        "text": "={{ 'کد تأیید ایمیل شما: ' + $json.code + '\\n\\nکد را در حساب خود وارد کنید. این کد تا ۱۰ دقیقه معتبر است.\\nاگر این درخواست را شما ثبت نکرده‌اید، نیازی به انجام کاری نیست.' }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "b33eb17f-a2aa-4c17-9cd7-1a37e6cb8177",
+      "name": "ارسال کد تأیید با Gmail",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1520,
+        32
+      ],
+      "webhookId": "ef977209-7fc1-4efe-8e04-ba9c547de83c",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT public.finish_customer_email_verification($1::uuid,$2::boolean) AS updated;",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [$('تولید کد تصادفی و برداشت درخواست').item.json.lease, Array.isArray($json.accepted) && $json.accepted.length > 0 && !$json.error] }}"
+        }
+      },
+      "id": "8ff6e6f0-0c69-4ad7-9357-7280b415f0d3",
+      "name": "ثبت نتیجه ارسال کد تأیید",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        1744,
+        32
+      ]
+    }
+  ],
+  "connections": {
+    "برداشت درخواست از Supabase": {
+      "main": [
+        [
+          {
+            "node": "تولید کد در Supabase",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "تولید کد در Supabase": {
+      "main": [
+        [
+          {
+            "node": "بررسی کد تأیید",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "بررسی کد تأیید": {
+      "main": [
+        [
+          {
+            "node": "ارسال کد به مشتری",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "ثبت نتیجه در Supabase",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ارسال کد به مشتری": {
+      "main": [
+        [
+          {
+            "node": "ثبت نتیجه در Supabase",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "بررسی مجدد صف هر ساعت": {
+      "main": [
+        [
+          {
+            "node": "برداشت درخواست از Supabase",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "تولید کد تصادفی و برداشت درخواست",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "درخواست ارسال کد از سایت": {
+      "main": [
+        [
+          {
+            "node": "بررسی کلید و شناسه درخواست",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "بررسی کلید و شناسه درخواست": {
+      "main": [
+        [
+          {
+            "node": "درخواست سایت معتبر است؟",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "درخواست سایت معتبر است؟": {
+      "main": [
+        [
+          {
+            "node": "پذیرش ارسال",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "رد ارسال نامعتبر",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "پذیرش ارسال": {
+      "main": [
+        [
+          {
+            "node": "تولید کد تصادفی و برداشت درخواست",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "تولید کد تصادفی و برداشت درخواست": {
+      "main": [
+        [
+          {
+            "node": "ارسال کد تأیید با Gmail",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ارسال کد تأیید با Gmail": {
+      "main": [
+        [
+          {
+            "node": "ثبت نتیجه ارسال کد تأیید",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timezone": "Asia/Tehran",
+    "executionTimeout": 120,
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": false,
+    "saveExecutionProgress": false,
+    "availableInMCP": true
+  },
+  "nodeGroups": [
+    {
+      "id": "b4d3da35-33a8-4d46-8260-9e5a431903cf",
+      "name": "کد ورود حساب‌های ایمیلی قدیمی",
+      "nodeIds": [
+        "ef07ac0b-007a-4271-a00c-cadad122cc87",
+        "31c43b96-d5e5-4041-9d5b-2cfb0e946c44",
+        "cdce6c70-7c68-4f05-b75d-65a78eae880a",
+        "466ebf22-e976-47be-b00d-c95ac3175e82",
+        "e2283e90-0227-41ea-83d6-ad478a8abd56"
+      ],
+      "description": "صف ورود قبلی را با کد Supabase Auth و Gmail پردازش می‌کند."
+    },
+    {
+      "id": "b913f59e-3562-4f35-9cc9-66ba921890b3",
+      "name": "دسترسی وب‌هوک تأیید ایمیل",
+      "nodeIds": [
+        "566d8fc4-075e-4b70-b559-1eeefbb398c7",
+        "7a72b88a-0a23-4966-b6e6-bb0b13bc71a7",
+        "058bb1a3-6bdc-4d99-aaca-b36c9c66f46f",
+        "8c4c21b2-0bba-4822-a7b9-a117892824b2"
+      ],
+      "description": "کلید اختصاصی و شناسهٔ درخواست ارسال را بررسی می‌کند."
+    },
+    {
+      "id": "5695c5ae-7931-48b2-83d8-5a0db7952d18",
+      "name": "کد تأیید ایمیل حساب موبایلی",
+      "nodeIds": [
+        "a3f1bb6d-2aaf-4ad1-a6ee-6d287fa31feb",
+        "b33eb17f-a2aa-4c17-9cd7-1a37e6cb8177",
+        "8ff6e6f0-0c69-4ad7-9357-7280b415f0d3"
+      ],
+      "description": "کد تصادفی می‌سازد، با Gmail می‌فرستد و پاسخ ارسال را در Supabase ثبت می‌کند."
+    }
+  ],
+  "tags": []
+}

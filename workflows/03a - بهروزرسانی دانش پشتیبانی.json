@@ -1,0 +1,420 @@
+{
+  "name": "03a - به‌روزرسانی دانش پشتیبانی",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "8dcca3cb-761e-41af-b80e-7e0d621f0529",
+      "name": "شروع بازسازی دانش",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "insert",
+        "tableName": "support_knowledge_staging",
+        "embeddingBatchSize": 64,
+        "options": {}
+      },
+      "id": "8955d1a4-841a-455f-afd4-8f6e5b2b402f",
+      "name": "ساخت embedding و ذخیره در Supabase",
+      "type": "@n8n/n8n-nodes-langchain.vectorStorePGVector",
+      "typeVersion": 1.4,
+      "position": [
+        1200,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "options": {
+          "dimensions": 1536,
+          "batchSize": 64,
+          "stripNewLines": true
+        }
+      },
+      "id": "c4a0cdfb-a602-4383-9376-e87ac4923428",
+      "name": "OpenAI text-embedding-3-small",
+      "type": "@n8n/n8n-nodes-langchain.embeddingsOpenAi",
+      "typeVersion": 1.2,
+      "position": [
+        960,
+        528
+      ]
+    },
+    {
+      "parameters": {
+        "jsonMode": "expressionData",
+        "jsonData": "={{ JSON.stringify({ text: $json.question + '\\n' + $json.answer + '\\nکلیدواژه‌ها: ' + $json.keywords }) }}",
+        "options": {
+          "pointers": "/text",
+          "metadata": {
+            "metadataValues": [
+              {
+                "name": "source",
+                "value": "support_faqs"
+              },
+              {
+                "name": "faq_id",
+                "value": "={{ $json.id }}"
+              },
+              {
+                "name": "category",
+                "value": "={{ $json.category }}"
+              },
+              {
+                "name": "build_id",
+                "value": "={{ String($execution.id) }}"
+              }
+            ]
+          }
+        }
+      },
+      "id": "d05eba85-9f59-4571-8287-26350c5e8d94",
+      "name": "تبدیل FAQ به سند",
+      "type": "@n8n/n8n-nodes-langchain.documentDefaultDataLoader",
+      "typeVersion": 1.1,
+      "position": [
+        960,
+        688
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH source AS (\n  SELECT f.*, to_jsonb(f) AS source_row\n  FROM public.support_faqs f\n  WHERE f.active AND f.category NOT IN ('catalog', 'order_status')\n), fingerprint AS (\n  SELECT md5(COALESCE(jsonb_agg(source_row ORDER BY id)::text, '[]')) AS source_hash FROM source\n)\nSELECT s.id, s.question, s.keywords, s.answer, s.category, h.source_hash\nFROM fingerprint h LEFT JOIN source s ON TRUE\nORDER BY s.id",
+        "options": {
+          "queryBatching": "single"
+        }
+      },
+      "id": "select-faqs-db",
+      "name": "خواندن FAQهای فعال از Supabase",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        720,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.id != null }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c47b67d5-dc87-4fa9-b84a-861cf45a3a46",
+      "name": "سند فعال وجود دارد؟",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        960,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT * FROM public.publish_support_knowledge($1::text, $2::text)",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [String($execution.id), $('خواندن FAQهای فعال از Supabase').first().json.source_hash] }}"
+        }
+      },
+      "id": "4d75b91e-9e38-4201-8c9c-03d856ad48b3",
+      "name": "جایگزینی اتمیک ایندکس فعال",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        1440,
+        304
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "admin/faq-index/start",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "91bd2619-4cb5-4f8b-964b-0b763daac7ec",
+      "name": "درخواست اجرای مدیر",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        -832,
+        64
+      ],
+      "webhookId": "669720dc-3bc8-48b2-b460-a18e3fc96017"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT EXISTS (\n    SELECT 1 FROM public.inbound_webhook_tokens\n    WHERE endpoint = 'faq-index' AND active\n      AND $1::text ~ '^[A-Za-z0-9_-]{43}$'\n      AND token_sha256 = encode(sha256(convert_to($1::text, 'UTF8')), 'hex')\n) AS authorized",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [typeof $json.headers?.['x-shop-token'] === 'string' && $json.headers['x-shop-token'].length === 43 ? $json.headers['x-shop-token'] : '-'] }}"
+        }
+      },
+      "id": "b8767918-25d8-417f-8cbd-9fadec430cff",
+      "name": "بررسی کلید پنل",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        -624,
+        64
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.authorized }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "1cdf79a3-0512-4f84-8e5d-7062fbc7af1c",
+      "name": "کلید پنل معتبر است؟",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -416,
+        64
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={ \"accepted\": true }",
+        "options": {
+          "responseCode": 202
+        }
+      },
+      "id": "5b82a614-bae7-4550-9aa8-6d2d9a1f755a",
+      "name": "تأیید شروع اجرا",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        -208,
+        64
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={ \"ok\": false, \"code\": \"UNAUTHORIZED_WEBHOOK\" }",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "a98c6b78-8999-48bc-8fd5-7730e6b59716",
+      "name": "رد درخواست نامعتبر",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        -208,
+        192
+      ]
+    }
+  ],
+  "connections": {
+    "OpenAI text-embedding-3-small": {
+      "ai_embedding": [
+        [
+          {
+            "node": "ساخت embedding و ذخیره در Supabase",
+            "type": "ai_embedding",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "تبدیل FAQ به سند": {
+      "ai_document": [
+        [
+          {
+            "node": "ساخت embedding و ذخیره در Supabase",
+            "type": "ai_document",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "شروع بازسازی دانش": {
+      "main": [
+        [
+          {
+            "node": "خواندن FAQهای فعال از Supabase",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "خواندن FAQهای فعال از Supabase": {
+      "main": [
+        [
+          {
+            "node": "سند فعال وجود دارد؟",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "سند فعال وجود دارد؟": {
+      "main": [
+        [
+          {
+            "node": "ساخت embedding و ذخیره در Supabase",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "جایگزینی اتمیک ایندکس فعال",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ساخت embedding و ذخیره در Supabase": {
+      "main": [
+        [
+          {
+            "node": "جایگزینی اتمیک ایندکس فعال",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "درخواست اجرای مدیر": {
+      "main": [
+        [
+          {
+            "node": "بررسی کلید پنل",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "بررسی کلید پنل": {
+      "main": [
+        [
+          {
+            "node": "کلید پنل معتبر است؟",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "کلید پنل معتبر است؟": {
+      "main": [
+        [
+          {
+            "node": "تأیید شروع اجرا",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "رد درخواست نامعتبر",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "تأیید شروع اجرا": {
+      "main": [
+        [
+          {
+            "node": "خواندن FAQهای فعال از Supabase",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true,
+    "saveExecutionProgress": false,
+    "saveManualExecutions": false,
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none"
+  },
+  "nodeGroups": [
+    {
+      "id": "b9c54f49-3d08-4ca4-87c7-f4f1ad680a10",
+      "name": "بازسازی ایندکس",
+      "nodeIds": [
+        "select-faqs-db",
+        "c47b67d5-dc87-4fa9-b84a-861cf45a3a46",
+        "8955d1a4-841a-455f-afd4-8f6e5b2b402f",
+        "d05eba85-9f59-4571-8287-26350c5e8d94",
+        "c4a0cdfb-a602-4383-9376-e87ac4923428",
+        "4d75b91e-9e38-4201-8c9c-03d856ad48b3"
+      ],
+      "description": "FAQهای فعال را در محیط موقت بردارسازی می‌کند و پس از بررسی، ایندکس فعال را یک‌جا جایگزین می‌کند."
+    },
+    {
+      "id": "c0eab534-ec22-49fb-adc7-1645febb20aa",
+      "name": "درخواست از پنل مدیریت",
+      "nodeIds": [
+        "b8767918-25d8-417f-8cbd-9fadec430cff",
+        "1cdf79a3-0512-4f84-8e5d-7062fbc7af1c",
+        "5b82a614-bae7-4550-9aa8-6d2d9a1f755a",
+        "a98c6b78-8999-48bc-8fd5-7730e6b59716"
+      ],
+      "description": "درخواست پنل را اعتبارسنجی می‌کند و اجازهٔ شروع کار را می‌دهد."
+    }
+  ],
+  "tags": []
+}

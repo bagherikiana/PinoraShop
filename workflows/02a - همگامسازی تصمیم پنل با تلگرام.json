@@ -1,0 +1,211 @@
+{
+  "name": "02a - همگام‌سازی تصمیم پنل با تلگرام",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      },
+      "id": "fa589a31-72d5-4c4b-8d53-d30b4caa25a0",
+      "name": "هر ۱۵ دقیقه",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH candidates AS (\n    SELECT m.order_id, m.chat_id, m.message_id\n    FROM public.order_telegram_messages m\n    JOIN public.orders o ON o.id = m.order_id\n    WHERE ($1::text = 'schedule' OR (\n        o.order_code = $2::text AND EXISTS (\n          SELECT 1 FROM public.inbound_webhook_tokens\n          WHERE endpoint = 'orders' AND active\n            AND token_sha256 = encode(sha256(convert_to($3::text, 'UTF8')), 'hex')\n        )\n      ))\n      AND o.decision_source = 'admin_panel'\n      AND o.status IN ('approved', 'rejected')\n      AND m.panel_synced_at IS NULL\n      AND m.panel_sync_attempts < 6\n      AND m.panel_sync_next_at <= now()\n    ORDER BY m.panel_sync_next_at, m.order_id, m.chat_id, m.message_id\n    LIMIT 25\n    FOR UPDATE OF m SKIP LOCKED\n), claimed AS (\n    UPDATE public.order_telegram_messages m\n    SET panel_sync_attempts = m.panel_sync_attempts + 1,\n        panel_sync_next_at = now() + interval '10 minutes' * (m.panel_sync_attempts + 1)\n    FROM candidates c\n    WHERE (m.order_id, m.chat_id, m.message_id) = (c.order_id, c.chat_id, c.message_id)\n    RETURNING m.order_id, m.chat_id, m.message_id\n)\nSELECT c.*, o.order_code, o.customer->>'name' AS customer_name, o.total_amount_toman, o.status\nFROM claimed c JOIN public.orders o ON o.id = c.order_id",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ [$json.headers ? 'webhook' : 'schedule', $json.body?.orderCode || '-', $json.headers?.['x-shop-token'] || '-'] }}"
+        }
+      },
+      "id": "8be41237-e1d8-4415-9a3c-54051dfcb77d",
+      "name": "خواندن پیام‌های تصمیم پنل",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "editMessageText",
+        "chatId": "={{ String($json.chat_id) }}",
+        "messageId": "={{ String($json.message_id) }}",
+        "replyMarkup": "inlineKeyboard",
+        "text": "={{ ['سفارش ' + $json.order_code, 'نام مشتری: ' + $json.customer_name, 'جمع کل: ' + $json.total_amount_toman + ' تومان', 'وضعیت: ' + ($json.status === 'approved' ? '✅ تأیید شد' : '❌ رد شد')].join('\\n').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }}",
+        "inlineKeyboard": {
+          "rows": []
+        },
+        "additionalFields": {
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "6c2811a7-6ae8-4c10-aa3c-fea93ef87e40",
+      "name": "حذف دکمه‌ها در تلگرام",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        480,
+        0
+      ],
+      "webhookId": "f0722762-5413-4530-acf2-b57d7d817909",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": false,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.ok === true || /message is not modified/i.test(typeof $json.error === 'string' ? $json.error : ($json.error?.message ?? '')) }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "06f644c4-15ee-4ddf-b95b-f5bce1f92475",
+      "name": "همگام‌سازی انجام شد؟",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        720,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE public.order_telegram_messages\nSET panel_synced_at = now()\nWHERE (order_id, chat_id, message_id) = ($1::bigint, $2::bigint, $3::bigint)\n  AND panel_synced_at IS NULL",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [ $('خواندن پیام‌های تصمیم پنل').item.json.order_id, $('خواندن پیام‌های تصمیم پنل').item.json.chat_id, $('خواندن پیام‌های تصمیم پنل').item.json.message_id ] }}"
+        }
+      },
+      "id": "3c0af2e4-fe94-49e8-9a63-9f33f525f55c",
+      "name": "ثبت زمان همگام‌سازی",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        960,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "admin/panel-telegram-sync",
+        "options": {
+          "ipWhitelist": "192.0.2.10",
+          "noResponseBody": true,
+          "responseCode": {
+            "values": {
+              "responseCode": "customCode",
+              "customCode": 202
+            }
+          }
+        }
+      },
+      "id": "d8d765e0-46c7-4a51-a671-6c621563f091",
+      "name": "تصمیم جدید از پنل",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        0,
+        176
+      ],
+      "webhookId": "0241718c-463a-435c-a617-490e53965280"
+    }
+  ],
+  "connections": {
+    "هر ۱۵ دقیقه": {
+      "main": [
+        [
+          {
+            "node": "خواندن پیام‌های تصمیم پنل",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "خواندن پیام‌های تصمیم پنل": {
+      "main": [
+        [
+          {
+            "node": "حذف دکمه‌ها در تلگرام",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "حذف دکمه‌ها در تلگرام": {
+      "main": [
+        [
+          {
+            "node": "همگام‌سازی انجام شد؟",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "همگام‌سازی انجام شد؟": {
+      "main": [
+        [
+          {
+            "node": "ثبت زمان همگام‌سازی",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "تصمیم جدید از پنل": {
+      "main": [
+        [
+          {
+            "node": "خواندن پیام‌های تصمیم پنل",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true,
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none"
+  },
+  "nodeGroups": [],
+  "tags": []
+}

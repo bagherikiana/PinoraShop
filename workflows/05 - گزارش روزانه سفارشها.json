@@ -1,0 +1,96 @@
+{
+  "name": "05 - گزارش روزانه سفارش‌ها",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 9 * * *"
+            }
+          ]
+        }
+      },
+      "id": "b465e4f2-d871-4533-9f02-1d75925000df",
+      "name": "هر روز ساعت ۹ تهران",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        0,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT a.external_id AS chat_id, r.report_day::text AS report_day,\n       r.orders_received::text, r.approved_revenue_toman::text, r.pending_orders::text\nFROM public.daily_order_report() r\nCROSS JOIN public.admin_identities a\nWHERE a.channel = 'telegram' AND a.active AND a.external_id ~ '^[1-9][0-9]{0,15}$'\nORDER BY a.id",
+        "options": {
+          "queryBatching": "single"
+        }
+      },
+      "id": "8584d0ef-cf52-4e37-b4d4-ce3d1b1c5b77",
+      "name": "گزارش و مدیران فعال از Supabase",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        256,
+        304
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ String($json.chat_id) }}",
+        "text": "={{ ['گزارش سفارش‌های فروشگاه · ' + $json.report_day + ' (تهران)', 'در روز گزارش ' + $json.orders_received + ' سفارش ثبت شد.', 'مبلغ سفارش‌های تأییدشده در روز گزارش ' + $json.approved_revenue_toman + ' تومان بود.', 'در حال حاضر ' + $json.pending_orders + ' سفارش در انتظار تصمیم است.'].join('\\n') }}",
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "d5f9052c-1043-4bbe-85df-3b3d812e830f",
+      "name": "ارسال گزارش به مدیران فعال",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        496,
+        304
+      ],
+      "webhookId": "8cce3a84-22e0-4988-85a0-43763745739c",
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "هر روز ساعت ۹ تهران": {
+      "main": [
+        [
+          {
+            "node": "گزارش و مدیران فعال از Supabase",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "گزارش و مدیران فعال از Supabase": {
+      "main": [
+        [
+          {
+            "node": "ارسال گزارش به مدیران فعال",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "timezone": "Asia/Tehran",
+    "availableInMCP": true,
+    "errorWorkflow": "8R0KdfkdVPZ40F49"
+  },
+  "nodeGroups": [],
+  "tags": []
+}

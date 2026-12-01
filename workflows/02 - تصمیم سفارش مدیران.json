@@ -1,0 +1,875 @@
+{
+  "name": "02 - تصمیم سفارش مدیران",
+  "nodes": [
+    {
+      "parameters": {
+        "updates": [
+          "message",
+          "callback_query"
+        ],
+        "additionalFields": {}
+      },
+      "id": "f7f1b339-f5ec-46be-9a7d-04cab21438d0",
+      "name": "دریافت پیام مدیر",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.5,
+      "position": [
+        -16,
+        352
+      ],
+      "webhookId": "f72c8b84-3a3c-4376-8405-fd35951550a6"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ String($json.chatId) }}",
+        "text": "={{ 'Chat ID این گفت‌وگو: ' + $json.chatId }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "8018031e-2646-4e38-8853-4234b49c9024",
+      "name": "ارسال Chat ID به مدیر",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1280,
+        192
+      ],
+      "webhookId": "c1da3d76-c6d2-4eae-833d-32148b21904a"
+    },
+    {
+      "parameters": {
+        "jsCode": "const update = $input.first().json;\n\nconst message = update.message;\nconst link = (message?.text ?? '').trim().match(/^\\/start(?:@TheAICartel_bot)? adm_([a-f0-9]{48})$/i);\nconst callback = update.callback_query;\nconst approval = String(callback?.data ?? '').match(/^adm:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i);\nif (approval) {\n  const sender = String(callback.from?.id ?? '');\n  const chat = callback.message?.chat;\n  if (chat?.type !== 'private' || sender !== String(chat.id)) return [{json:{kind:'ignore'}}];\n  return [{json:{kind:'admin-approval', chatId:sender, queryId:String(callback.id), value:approval[1]}}];\n}\nif (link) {\n  const sender = String(message.from?.id ?? '');\n  if (message.chat?.type !== 'private' || sender !== String(message.chat.id)) return [{json:{kind:'ignore'}}];\n  return [{json:{kind:'admin-link', chatId:sender, value:link[1]}}];\n}\nif (update.callback_query) {\n  const callback = update.callback_query;\n  const callbackData = String(callback.data ?? '');\n  const match = callbackData.match(/^(approve|reject):([1-9][0-9]{0,18})$/);\n  const senderId = String(callback.from?.id ?? '');\n  const nameParts = [callback.from?.first_name, callback.from?.last_name].filter(Boolean);\n  const actorName = nameParts.join(' ').trim() || callback.from?.username || ('Telegram admin ' + senderId);\n  return [{json:{\n    kind:'callback',\n    queryId:callback.id,\n\n    valid:Boolean(match),\n    telegramDecision:{callbackData,actorId:senderId,actorName}\n  }}];\n}\nconst isStart = (message?.text ?? '').trim() === '/start';\nreturn [{json:{kind:isStart ? 'start' : 'ignore',chatId:message?.chat?.id,isStart}}];"
+      },
+      "id": "2f6abc7d-9821-4e80-8ccf-f12f62af6719",
+      "name": "بررسی درخواست مدیر",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        272,
+        352
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.kind }}",
+              "rightValue": "callback",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "ec944665-82cf-43c1-9307-6dc43e874f2d",
+      "name": "آیا Callback Query است؟",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        832,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.kind }}",
+              "rightValue": "start",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "507e9408-9b4c-46cf-9089-0d9e3c54fc90",
+      "name": "آیا /start است؟",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1056,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT public.decide_order_from_telegram($1::jsonb) AS result;",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ JSON.stringify($json.telegramDecision) }}"
+        }
+      },
+      "id": "0ac02937-96e2-4bd6-98b0-ac10a208c509",
+      "name": "ثبت تصمیم در Supabase",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        1056,
+        -96
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "callback",
+        "queryId": "={{ $('بررسی درخواست مدیر').item.json.queryId }}",
+        "additionalFields": {
+          "show_alert": "={{ !$json.result.ok }}",
+          "text": "={{ $json.result.ok ? ($json.result.status === 'approved' ? 'سفارش تأیید شد' : 'سفارش رد شد') : ($json.result.code === 'ORDER_ALREADY_DECIDED' ? 'این سفارش قبلاً تعیین تکلیف شده است' : ($json.result.code === 'UNAUTHORIZED_ADMIN' ? 'این درخواست برای مدیران مجاز نیست.' : 'سفارش پیدا نشد یا درخواست معتبر نیست')) }}"
+        }
+      },
+      "id": "d0fe1ad6-2c33-49a2-a014-0aa6cd63cd15",
+      "name": "پاسخ Callback",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1280,
+        0
+      ],
+      "webhookId": "0b92c8d2-ee4c-4493-ba99-409fb09981f7"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT m.chat_id, m.message_id, o.order_code, o.customer->>'name' AS customer_name,\n       o.total_amount_toman, o.status\nFROM public.order_telegram_messages m\nJOIN public.orders o ON o.id = m.order_id\nWHERE o.id = $1::bigint AND o.status IN ('approved', 'rejected')\n  AND $2::boolean",
+        "options": {
+          "queryBatching": "single",
+          "queryReplacement": "={{ ($json.result?.ok === true || $json.result?.code === 'ORDER_ALREADY_DECIDED') ? [$json.result?.id ?? $('بررسی درخواست مدیر').first().json.telegramDecision.callbackData.split(':')[1], true] : [null, false] }}"
+        }
+      },
+      "id": "67b11285-79eb-4e0e-bf43-5427e7c5deca",
+      "name": "خواندن پیام‌های سفارش نهایی",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        1280,
+        -192
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "editMessageText",
+        "chatId": "={{ String($json.chat_id) }}",
+        "messageId": "={{ String($json.message_id) }}",
+        "replyMarkup": "inlineKeyboard",
+        "text": "={{ ['سفارش ' + $json.order_code, 'نام مشتری: ' + $json.customer_name, 'جمع کل: ' + $json.total_amount_toman + ' تومان', 'وضعیت: ' + ($json.status === 'approved' ? '✅ تأیید شد' : '❌ رد شد')].join('\\n').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }}",
+        "inlineKeyboard": {
+          "rows": []
+        },
+        "additionalFields": {
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "8896c8e0-1366-49f0-abde-9aefde84b56f",
+      "name": "برداشتن دکمه‌ها برای مدیران",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1504,
+        -192
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 1000,
+      "webhookId": "664fab1f-530d-45fd-82bd-283481a9e42d",
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.kind.startsWith('admin-') ? 'admin' : 'existing' }}",
+              "rightValue": "admin",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              },
+              "id": "2cd13896-3e2a-4ef1-a39b-9373b5cf9807"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "aedd6fa5-5846-45ff-b791-3659c86b7435",
+      "name": "درخواست مدیریت است؟",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        496,
+        352
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH event AS MATERIALIZED (\n    SELECT $1::text AS kind, $2::text AS query_id, $3::text AS chat_id,\n           CASE WHEN $1 = 'admin-approval' THEN public.approve_admin_application($4::text::uuid, $3)\n                WHEN public.link_admin_application_chat($4::text, $3) THEN 'linked'\n                ELSE 'invalid-link' END AS outcome\n)\nSELECT kind, query_id, chat_id,\n       CASE WHEN outcome IN ('approved', 'closed') THEN $4::text END AS application_id,\n       CASE outcome\n           WHEN 'approved' THEN 'درخواست تأیید شد.'\n           WHEN 'unauthorized' THEN 'فقط مدیران اولیه می‌توانند تأیید کنند.'\n           WHEN 'closed' THEN 'این درخواست قبلاً تعیین تکلیف شده یا منقضی است.'\n           WHEN 'linked' THEN 'تلگرام متصل شد. برای انتخاب رمز و نام کاربری به همان صفحه برگردید.'\n           ELSE 'این لینک دیگر معتبر نیست یا این تلگرام قبلاً ثبت شده است.'\n       END AS reply\nFROM event;",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [$json.kind, $json.queryId ?? 'none', $json.chatId, $json.value] }}"
+        }
+      },
+      "id": "3942088d-7208-4ca6-8774-6b798f8c33b0",
+      "name": "ثبت تأیید یا اتصال تلگرام",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        944,
+        736
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.kind }}",
+              "rightValue": "admin-approval",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "9442401b-c39a-427d-9186-e717ff196515",
+      "name": "پاسخ به دکمه تأیید؟",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1168,
+        736
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "callback",
+        "queryId": "={{ $json.query_id }}",
+        "additionalFields": {
+          "text": "={{ $json.reply }}"
+        }
+      },
+      "id": "10959a3a-f20e-43e9-b05a-4a6f045cf494",
+      "name": "پاسخ به تأیید مدیر",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1392,
+        640
+      ],
+      "webhookId": "a51de116-c17f-4cf7-a0bf-86c1b1352edf"
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.reply }}",
+        "additionalFields": {
+          "appendAttribution": false
+        }
+      },
+      "id": "faca8892-de2a-4a35-8c85-d62355855345",
+      "name": "پاسخ اتصال تلگرام",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1392,
+        832
+      ],
+      "webhookId": "05000046-bdd4-4089-b960-a364fcb28460"
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "admin/admin-applications/start",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "2f7d19d1-00c0-4d56-90a0-ee34ca1fc53a",
+      "name": "دریافت درخواست سایت",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        -16,
+        1344
+      ],
+      "webhookId": "d2e8f0e9-f46f-4fd1-94df-b0eb03900821"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT CASE WHEN $1 ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' THEN $1 ELSE NULL END AS application_id,\n  EXISTS (SELECT 1 FROM public.inbound_webhook_tokens\n          WHERE endpoint = 'admin-applications' AND active\n            AND token_sha256 = encode(sha256(convert_to($2::text, 'UTF8')), 'hex'))::text AS authorized;",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [String($json.body?.id ?? '').slice(0,37), String($json.headers?.['x-shop-token'] ?? '').slice(0,44)] }}"
+        }
+      },
+      "id": "2a966bce-0152-429e-a493-42d18230b059",
+      "name": "اعتبارسنجی کلید درخواست",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        272,
+        1344
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "leftValue": "={{ $json.authorized }}",
+              "rightValue": "true",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "5d65181b-c42f-4d18-b646-0bd81a22a8e6",
+      "name": "کلید درخواست معتبر است؟",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        496,
+        1344
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"accepted\":true}",
+        "options": {
+          "responseCode": 202
+        }
+      },
+      "id": "a5b0f10e-3b98-4435-84cf-5d9359121321",
+      "name": "پذیرش درخواست اعلان",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        720,
+        1248
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\"accepted\":false}",
+        "options": {
+          "responseCode": 401
+        }
+      },
+      "id": "3c09a599-641d-4abc-bf98-71b46b38efd3",
+      "name": "رد درخواست اعلان",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        720,
+        1440
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT * FROM public.claim_admin_application_notifications($1::uuid, $2::text);",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [$json.application_id, $('دریافت درخواست سایت').first().json.headers['x-shop-token']] }}"
+        }
+      },
+      "id": "b74ca585-a6e4-403a-bd19-6e323fcf2fc1",
+      "name": "برداشت گیرنده‌های درخواست",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        944,
+        1248
+      ]
+    },
+    {
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ ['درخواست دسترسی مدیریت', 'نام: ' + $json.applicant_name, 'شماره موبایل: ' + $json.mobile].join('\\n').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;') }}",
+        "replyMarkup": "inlineKeyboard",
+        "inlineKeyboard": {
+          "rows": [
+            {
+              "row": {
+                "buttons": [
+                  {
+                    "text": "تأیید درخواست",
+                    "additionalFields": {
+                      "callback_data": "={{ 'adm:' + $json.application_id }}"
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "additionalFields": {
+          "appendAttribution": false,
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "7769deed-27a0-4503-aecd-96a5a896ea26",
+      "name": "اعلان درخواست به مدیران اولیه",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1168,
+        1248
+      ],
+      "webhookId": "3027950d-4037-4645-bb35-7a07a3d21b01",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE public.admin_application_notifications n\nSET telegram_message_id = $3::bigint,\n    approval_button_removed_at = CASE WHEN n.telegram_message_id = $3::bigint THEN n.approval_button_removed_at END\nFROM public.admin_identities t\nWHERE n.application_id = $1::uuid AND t.id = n.telegram_admin_id\n  AND t.channel = 'telegram' AND t.external_id = $2::text\nRETURNING n.application_id, t.external_id AS telegram_chat_filter;",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [$('برداشت گیرنده‌های درخواست').item.json.application_id, String(($json.result ?? $json).chat.id), String(($json.result ?? $json).message_id)] }}"
+        }
+      },
+      "id": "dc2a7da2-6fb0-4e6e-bc98-e0d07363b2c8",
+      "name": "ثبت رسید اعلان مدیریت",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        1392,
+        1248
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT n.application_id, t.external_id AS chat_id,\n       n.telegram_message_id::text AS message_id, a.applicant_name, a.mobile\nFROM public.admin_application_notifications n\nJOIN public.admin_applications a ON a.id = n.application_id\nJOIN public.admin_identities t ON t.id = n.telegram_admin_id AND t.channel = 'telegram'\nWHERE n.application_id = $1::uuid AND a.approved_at IS NOT NULL\n  AND n.telegram_message_id IS NOT NULL AND n.approval_button_removed_at IS NULL\n  AND ($2::text IS NULL OR t.external_id = $2);",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [$json.application_id ?? null, $json.telegram_chat_filter ?? null] }}"
+        }
+      },
+      "id": "9b0c9154-6378-465f-8336-6d24dcda9a5c",
+      "name": "خواندن پیام‌های درخواست تأییدشده",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        1664,
+        864
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "editMessageText",
+        "chatId": "={{ String($json.chat_id) }}",
+        "messageId": "={{ String($json.message_id) }}",
+        "replyMarkup": "inlineKeyboard",
+        "text": "={{ ['درخواست دسترسی مدیریت', 'نام: ' + $json.applicant_name, 'شماره موبایل: ' + $json.mobile, 'وضعیت: ✅ تأیید شد'].join('\\n').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') }}",
+        "inlineKeyboard": {
+          "rows": []
+        },
+        "additionalFields": {
+          "parse_mode": "HTML"
+        }
+      },
+      "id": "72789d21-94b0-4c64-90bf-8ee8902f7749",
+      "name": "برداشتن دکمه تأیید برای همه",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1888,
+        864
+      ],
+      "webhookId": "8380b024-b751-4dd8-a647-85f0ae33045e",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "UPDATE public.admin_application_notifications n\nSET approval_button_removed_at = now()\nFROM public.admin_identities t\nWHERE n.application_id = $1::uuid AND n.telegram_admin_id = t.id\n  AND t.channel = 'telegram' AND t.external_id = $2::text\n  AND n.telegram_message_id = $3::bigint\n  AND n.approval_button_removed_at IS NULL;",
+        "options": {
+          "queryBatching": "independently",
+          "queryReplacement": "={{ [$('خواندن پیام‌های درخواست تأییدشده').item.json.application_id, String(($json.result ?? $json).chat.id), String(($json.result ?? $json).message_id)] }}"
+        }
+      },
+      "id": "80196dd1-c948-4ecb-9f22-184bf906fc01",
+      "name": "ثبت حذف دکمه تأیید",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.9,
+      "position": [
+        2096,
+        864
+      ]
+    }
+  ],
+  "connections": {
+    "دریافت پیام مدیر": {
+      "main": [
+        [
+          {
+            "node": "بررسی درخواست مدیر",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "آیا Callback Query است؟": {
+      "main": [
+        [
+          {
+            "node": "ثبت تصمیم در Supabase",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "آیا /start است؟",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "آیا /start است؟": {
+      "main": [
+        [
+          {
+            "node": "ارسال Chat ID به مدیر",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ثبت تصمیم در Supabase": {
+      "main": [
+        [
+          {
+            "node": "پاسخ Callback",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "خواندن پیام‌های سفارش نهایی",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "خواندن پیام‌های سفارش نهایی": {
+      "main": [
+        [
+          {
+            "node": "برداشتن دکمه‌ها برای مدیران",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "بررسی درخواست مدیر": {
+      "main": [
+        [
+          {
+            "node": "درخواست مدیریت است؟",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "درخواست مدیریت است؟": {
+      "main": [
+        [
+          {
+            "node": "ثبت تأیید یا اتصال تلگرام",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "آیا Callback Query است؟",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ثبت تأیید یا اتصال تلگرام": {
+      "main": [
+        [
+          {
+            "node": "پاسخ به دکمه تأیید؟",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "پاسخ به دکمه تأیید؟": {
+      "main": [
+        [
+          {
+            "node": "پاسخ به تأیید مدیر",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "خواندن پیام‌های درخواست تأییدشده",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "پاسخ اتصال تلگرام",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "دریافت درخواست سایت": {
+      "main": [
+        [
+          {
+            "node": "اعتبارسنجی کلید درخواست",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "اعتبارسنجی کلید درخواست": {
+      "main": [
+        [
+          {
+            "node": "کلید درخواست معتبر است؟",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "کلید درخواست معتبر است؟": {
+      "main": [
+        [
+          {
+            "node": "پذیرش درخواست اعلان",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "رد درخواست اعلان",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "پذیرش درخواست اعلان": {
+      "main": [
+        [
+          {
+            "node": "برداشت گیرنده‌های درخواست",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "خواندن پیام‌های درخواست تأییدشده",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "برداشت گیرنده‌های درخواست": {
+      "main": [
+        [
+          {
+            "node": "اعلان درخواست به مدیران اولیه",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "اعلان درخواست به مدیران اولیه": {
+      "main": [
+        [
+          {
+            "node": "ثبت رسید اعلان مدیریت",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "ثبت رسید اعلان مدیریت": {
+      "main": [
+        [
+          {
+            "node": "خواندن پیام‌های درخواست تأییدشده",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "خواندن پیام‌های درخواست تأییدشده": {
+      "main": [
+        [
+          {
+            "node": "برداشتن دکمه تأیید برای همه",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "برداشتن دکمه تأیید برای همه": {
+      "main": [
+        [
+          {
+            "node": "ثبت حذف دکمه تأیید",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true,
+    "errorWorkflow": "8R0KdfkdVPZ40F49",
+    "saveExecutionProgress": false,
+    "saveManualExecutions": false,
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none"
+  },
+  "nodeGroups": [
+    {
+      "id": "da147a6e-2e6d-4482-a98f-36999e6f49f4",
+      "name": "تشخیص پیام تلگرام",
+      "nodeIds": [
+        "2f6abc7d-9821-4e80-8ccf-f12f62af6719",
+        "aedd6fa5-5846-45ff-b791-3659c86b7435"
+      ],
+      "description": "درخواست‌های مدیریت را از پیام‌های سفارش و دستور شروع جدا می‌کند."
+    },
+    {
+      "id": "b90d6129-7aaa-44be-a8cb-8387e5250a27",
+      "name": "تصمیم مدیر و Chat ID",
+      "nodeIds": [
+        "ec944665-82cf-43c1-9307-6dc43e874f2d",
+        "507e9408-9b4c-46cf-9089-0d9e3c54fc90",
+        "0ac02937-96e2-4bd6-98b0-ac10a208c509",
+        "d0fe1ad6-2c33-49a2-a014-0aa6cd63cd15",
+        "8018031e-2646-4e38-8853-4234b49c9024",
+        "67b11285-79eb-4e0e-bf43-5427e7c5deca",
+        "8896c8e0-1366-49f0-abde-9aefde84b56f"
+      ],
+      "description": "مجوز مدیر از جدول Supabase بررسی می‌شود؛ /start شناسهٔ چت را نشان می‌دهد."
+    },
+    {
+      "id": "bac481c5-d931-4aaa-94df-be3718297ff5",
+      "name": "تأیید مدیر و اتصال متقاضی",
+      "nodeIds": [
+        "3942088d-7208-4ca6-8774-6b798f8c33b0",
+        "9442401b-c39a-427d-9186-e717ff196515"
+      ],
+      "description": "مجوز و تصمیم را در دیتابیس ثبت می‌کند و مسیر پاسخ را تعیین می‌کند."
+    },
+    {
+      "id": "d37e9575-3e3c-445d-afb7-8d89fc8b6e6e",
+      "name": "اعتبارسنجی درخواست اعلان",
+      "nodeIds": [
+        "2a966bce-0152-429e-a493-42d18230b059",
+        "5d65181b-c42f-4d18-b646-0bd81a22a8e6",
+        "a5b0f10e-3b98-4435-84cf-5d9359121321",
+        "3c09a599-641d-4abc-bf98-71b46b38efd3"
+      ],
+      "description": "کلید سایت را بررسی و پاسخ وب‌هوک را ثبت می‌کند."
+    },
+    {
+      "id": "2a206093-e2e6-483f-8424-f67cb76c6b94",
+      "name": "ارسال درخواست برای تأیید",
+      "nodeIds": [
+        "b74ca585-a6e4-403a-bd19-6e323fcf2fc1",
+        "7769deed-27a0-4503-aecd-96a5a896ea26",
+        "dc2a7da2-6fb0-4e6e-bc98-e0d07363b2c8"
+      ],
+      "description": "درخواست را برای مدیران اولیه ارسال و رسید تلگرام را ذخیره می‌کند."
+    },
+    {
+      "id": "575763a1-2f71-4844-a6c0-5ac79e74c2ec",
+      "name": "همگام‌سازی پیام تأیید",
+      "nodeIds": [
+        "9b0c9154-6378-465f-8336-6d24dcda9a5c",
+        "72789d21-94b0-4c64-90bf-8ee8902f7749",
+        "80196dd1-c948-4ecb-9f22-184bf906fc01"
+      ],
+      "description": "دکمه را از همهٔ پیام‌های درخواست تأییدشده حذف می‌کند و نتیجه را ثبت می‌کند."
+    }
+  ],
+  "tags": []
+}
