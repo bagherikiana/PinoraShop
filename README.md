@@ -31,3 +31,8 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 - API documentation at `http://127.0.0.1:8000/docs`
 
 This repository contains the backend. The storefront build and published n8n workflows are deployed separately. The live smoke scripts in [tests/](tests/) require an explicitly configured test environment and may create temporary records.
+## Storefront source
+
+The React storefront and admin UI are in `frontend-v0/`. Run `npm ci` and `npm run build` there to produce `frontend-v0/dist/`. To serve the built storefront through FastAPI, place the contents of that directory in `store-dist/` at the repository root. The storefront is served at `/store/`.
+
+Importable n8n definitions and setup instructions are in [workflows](workflows/README.md).

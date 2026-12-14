@@ -1,5 +1,5 @@
 # PINORA n8n Workflows
 
-Importable n8n workflows for order intake, admin decisions, Telegram synchronization, customer support with retrieval, catalog copy, reporting, and email verification.
+These nine inactive templates capture the published workflow logic from the PINORA n8n instance. Import them into your own instance and reconnect PostgreSQL, Telegram, SMTP, OpenAI, and HTTP credentials where required.
 
-Import each JSON file into your own n8n instance. Reconnect credentials and replace the example Supabase project reference, sender email, and webhook IP allowlist with deployment-specific values. The exports are inactive by default. Review trigger settings and test against a development environment before activation.
+Replace the sample Supabase host, sender address, and webhook IP allowlist with deployment values. For workflows 01, 02, 03, and 05, select the imported Workflow 06 as the error workflow in n8n settings. Test the imported workflows against a development environment before activation.
