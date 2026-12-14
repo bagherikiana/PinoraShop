@@ -22,7 +22,7 @@ workflow_tokens = {
 }
 
 
-def start_admin_workflow(workflow: AdminWorkflow, payload: dict[str, str] | None = None) -> None:
+def request_admin_workflow(workflow: AdminWorkflow, payload: dict, timeout: int) -> tuple[int, dict]:
     origin = urlsplit(os.getenv("N8N_ORDERS_WEBHOOK_URL", ""))
     token = os.getenv(workflow_tokens[workflow], "")
     if (
@@ -38,12 +38,18 @@ def start_admin_workflow(workflow: AdminWorkflow, payload: dict[str, str] | None
         "X-Shop-Token": token,
     })
     try:
-        with auth_http.open(request, timeout=10) as response:
+        with auth_http.open(request, timeout=timeout) as response:
             data = json.loads(response.read(4096))
-            if response.status == 202 and isinstance(data, dict) and data.get("accepted") is True:
-                return
+            if isinstance(data, dict):
+                return response.status, data
     except HTTPError as exc:
         exc.close()
     except (URLError, OSError, ValueError):
         pass
     raise HTTPException(503, detail={"code": "ADMIN_WORKFLOW_UNAVAILABLE"}, headers=private_headers)
+
+
+def start_admin_workflow(workflow: AdminWorkflow, payload: dict[str, str] | None = None) -> None:
+    status, data = request_admin_workflow(workflow, payload or {}, timeout=10)
+    if status != 202 or data.get("accepted") is not True:
+        raise HTTPException(503, detail={"code": "ADMIN_WORKFLOW_UNAVAILABLE"}, headers=private_headers)

@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request as APIRequest
 from fastapi.responses import JSONResponse, RedirectResponse, Response
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from psycopg import OperationalError
+from psycopg.errors import UniqueViolation
 from psycopg_pool import PoolTimeout
 from pydantic import BaseModel, BeforeValidator, ConfigDict, EmailStr, Field, SecretStr, field_validator, model_validator
 
@@ -124,7 +125,7 @@ class CustomerSignup(BaseModel):
 
     username: str = Field(min_length=1)
     mobile: IranianMobile
-    email: EmailStr | None = None
+    email: EmailStr
     password: SecretStr = Field(min_length=4)
 
     @field_validator("username", mode="before")
@@ -135,12 +136,6 @@ class CustomerSignup(BaseModel):
                 raise ValueError("Invalid username")
             return value.strip()
         return value
-
-    @field_validator("email", mode="before")
-    @classmethod
-    def blank_email(cls, value: Any) -> Any:
-        return value.strip() or None if isinstance(value, str) else value
-
 
 class CustomerLogin(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -214,6 +209,10 @@ def customer_connection(request: APIRequest):
     try:
         with pool.connection() as conn:
             yield conn
+    except UniqueViolation as exc:
+        if exc.diag.constraint_name == "customers_email_unique":
+            raise auth_failure(409, "CUSTOMER_EMAIL_ALREADY_REGISTERED") from None
+        raise
     except (PoolTimeout, OperationalError):
         raise auth_failure(503, "CUSTOMER_AUTH_UNAVAILABLE") from None
 

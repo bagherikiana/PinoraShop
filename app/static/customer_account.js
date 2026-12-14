@@ -30,7 +30,7 @@ function show(view) {
     element(id).hidden = id !== view;
   }
   element("account-nav").hidden = view === "profile";
-  for (const id of ["login", "signup", "code"]) {
+  for (const id of ["login", "signup"]) {
     element("show-" + id).setAttribute("aria-pressed", String(view === id));
   }
 }
@@ -154,7 +154,7 @@ async function busy(button, action) {
 }
 
 for (const view of ["login", "signup", "code"]) {
-  element("show-" + view).addEventListener("click", () => {
+  element("show-" + view)?.addEventListener("click", () => {
     feedback.textContent = "";
     show(view);
   });
@@ -162,7 +162,6 @@ for (const view of ["login", "signup", "code"]) {
     event.preventDefault();
     const form = event.currentTarget;
     let fields = Object.fromEntries(new FormData(form));
-    if (view === "signup" && !fields.email.trim()) delete fields.email;
     if (view === "login") {
       const identifier = fields.identifier.trim();
       fields = { [identifier.includes("@") ? "email" : "mobile"]: identifier, password: fields.password };

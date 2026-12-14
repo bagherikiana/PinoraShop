@@ -29,7 +29,7 @@ from psycopg_pool import ConnectionPool, PoolTimeout
 from .admin_panel import render_accounts, render_faqs, render_incidents, render_members, render_order_report, render_orders, render_product_copy, render_site_content
 from .admin_applications import router as admin_applications_router
 from .admin_passwords import verify_panel_password
-from .admin_workflows import PanelWorkflow, start_admin_workflow
+from .admin_workflows import PanelWorkflow, request_admin_workflow, start_admin_workflow
 from .customer_auth import account_pages, dummy_password_hash, router as customer_auth_router, static_root
 from .customer_email_verification import router as customer_email_verification_router
 from .shop_checkout import CheckoutCustomer, router as checkout_router
@@ -446,6 +446,9 @@ def order_response(
         result["decidedByAdmin"] = row["decision_admin_name"]
     if row.get("decision_source") is not None:
         result["decisionSource"] = row["decision_source"]
+    if row.get("shipped_at") is not None:
+        result["shippedAt"] = row["shipped_at"].isoformat()
+        result["shippedByAdmin"] = row["shipped_by_admin_name"]
     return result
 
 
@@ -904,19 +907,21 @@ def list_orders(
 
 
 def read_order_page(
-    conn: psycopg.Connection[dict[str, Any]], order_status: str | None, limit: int, offset: int
+    conn: psycopg.Connection[dict[str, Any]], order_status: str | None, limit: int, offset: int,
+    *, shipping: Literal["all", "shipped", "awaiting"] = "all",
 ) -> dict[str, Any]:
-    if order_status is None:
-        rows = conn.execute(
-            "SELECT * FROM orders ORDER BY created_at DESC, id DESC LIMIT %s OFFSET %s", (limit, offset)
-        ).fetchall()
-        total = conn.execute("SELECT COUNT(*) AS count FROM orders").fetchone()["count"]
-    else:
-        rows = conn.execute(
-            "SELECT * FROM orders WHERE status = %s ORDER BY created_at DESC, id DESC LIMIT %s OFFSET %s",
-            (order_status, limit, offset),
-        ).fetchall()
-        total = conn.execute("SELECT COUNT(*) AS count FROM orders WHERE status = %s", (order_status,)).fetchone()["count"]
+    conditions = {"all": "TRUE", "shipped": "shipped_at IS NOT NULL",
+                  "awaiting": "status = 'approved' AND shipped_at IS NULL"}
+    condition = conditions[shipping]
+    params = ()
+    if order_status is not None:
+        condition += " AND status = %s"
+        params = (order_status,)
+    rows = conn.execute(
+        f"SELECT * FROM orders WHERE {condition} ORDER BY created_at DESC, id DESC LIMIT %s OFFSET %s",
+        (*params, limit, offset),
+    ).fetchall()
+    total = conn.execute(f"SELECT COUNT(*) AS count FROM orders WHERE {condition}", params).fetchone()["count"]
     items_by_order = order_items_by_order(conn, [row["id"] for row in rows])
     return {
         "items": [order_response(conn, row, items=items_by_order.get(row["id"], [])) for row in rows],
@@ -1080,12 +1085,76 @@ async def upload_product_media(request: Request) -> JSONResponse:
     return JSONResponse({"url": url}, status_code=201, headers={"Cache-Control": "no-store"})
 
 
+class ProductCategoryForm(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    label: str = Field(min_length=1, max_length=80)
+
+
+@app.get("/product-categories")
+def read_product_categories() -> list[dict]:
+    with connection() as conn:
+        return conn.execute(
+            "SELECT id, label, english FROM public.product_categories ORDER BY created_at, id"
+        ).fetchall()
+
+
+@app.post("/admin/api/product-categories", status_code=201)
+def add_product_category(
+    request: Request, payload: ProductCategoryForm,
+    credentials: Annotated[HTTPBasicCredentials, Depends(require_panel_credentials)],
+    _: Annotated[Literal["product"], Header(alias="X-Admin-Action")],
+) -> dict:
+    with panel_connection(request) as conn:
+        admin = authenticate_panel_admin(conn, credentials, request)
+        row = conn.execute(
+            """INSERT INTO public.product_categories (id, label, created_by)
+               VALUES (%s, %s, %s) ON CONFLICT DO NOTHING RETURNING id, label, english""",
+            ("cat-" + secrets.token_hex(10), payload.label, admin["name"]),
+        ).fetchone()
+        if not row:
+            raise HTTPException(409, detail={"code": "CATEGORY_ALREADY_EXISTS"})
+    return row
+
+
+@app.delete("/admin/api/product-categories/{category_id}")
+def delete_product_category(
+    request: Request, category_id: str,
+    credentials: Annotated[HTTPBasicCredentials, Depends(require_panel_credentials)],
+    _: Annotated[Literal["product"], Header(alias="X-Admin-Action")],
+) -> dict[str, bool]:
+    with panel_connection(request) as conn:
+        authenticate_panel_admin(conn, credentials, request)
+        category = conn.execute(
+            "DELETE FROM public.product_categories WHERE id = %s RETURNING label",
+            (category_id,),
+        ).fetchone()
+        if category:
+            conn.execute(
+                "UPDATE products SET category = NULL, updated_at = %s WHERE category IN (%s, %s)",
+                (utc_now(), category_id, category["label"]),
+            )
+    return {"ok": True}
+
+
+def store_category_id(conn, category_id: str) -> str | None:
+    if not category_id:
+        return None
+    category = conn.execute(
+        "SELECT id FROM public.product_categories WHERE id = %s FOR KEY SHARE",
+        (category_id,),
+    ).fetchone()
+    if category is None:
+        raise HTTPException(409, detail={"code": "CATEGORY_NOT_FOUND"})
+    return category["id"]
+
+
 class StoreProductForm(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: str = Field(min_length=2, max_length=200)
     category: str = Field(max_length=120)
     description: str = Field(max_length=5000)
     price: int = Field(ge=0, le=9_000_000_000)
+    discountPercent: int | None = Field(default=None, ge=0, le=99, strict=True)
     stock: int = Field(ge=0, le=2_000_000_000)
     images: list[Annotated[str, StringConstraints(pattern=r"^https?://", max_length=2000)]] = Field(max_length=20)
     videos: list[Annotated[str, StringConstraints(pattern=r"^https://", max_length=2000)]] = Field(default_factory=list, max_length=4)
@@ -1095,6 +1164,45 @@ class StoreProductForm(BaseModel):
 
     def display_fields(self) -> dict[str, Any]:
         return self.model_dump(include={"images", "videos", "specifications", "usage", "warnings"})
+
+    def variant_pricing(self, current_attributes: dict) -> tuple[int, dict]:
+        attributes = {**current_attributes, "storefront": self.display_fields()}
+        percent = self.discountPercent
+        if percent is None:
+            return self.price, attributes
+        attributes.pop("yaldaOffer", None)
+        attributes.pop("discount", None)
+        if not percent:
+            return self.price, attributes
+        sale_price = (self.price * (100 - percent) + 50) // 100
+        attributes["discount"] = {"originalPrice": self.price, "percent": percent, "salePrice": sale_price}
+        return sale_price, attributes
+
+
+class ProductDescriptionInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    name: str = Field(min_length=2, max_length=200)
+    category: str = Field(max_length=80)
+    description: str = Field(max_length=5000)
+    usage: str = Field(max_length=5000)
+    specifications: list[dict[Literal["label", "value"], Annotated[str, StringConstraints(max_length=1000)]]] = Field(max_length=40)
+
+
+@app.post("/admin/api/products/description-preview")
+def preview_product_description(
+    request: Request, payload: ProductDescriptionInput,
+    credentials: Annotated[HTTPBasicCredentials, Depends(require_panel_credentials)],
+    _: Annotated[Literal["product"], Header(alias="X-Admin-Action")],
+) -> dict[str, str]:
+    with panel_connection(request) as conn:
+        authenticate_panel_admin(conn, credentials, request)
+    status_code, result = request_admin_workflow(
+        "product-copy", {"mode": "preview", "facts": payload.model_dump()}, timeout=45,
+    )
+    description = result.get("description")
+    if status_code != 200 or not isinstance(description, str) or not 1 <= len(description.strip()) <= 1800:
+        raise HTTPException(503, detail={"code": "PRODUCT_DESCRIPTION_UNAVAILABLE"})
+    return {"description": description.strip()}
 
 
 @app.post("/admin/api/products", status_code=201)
@@ -1106,11 +1214,12 @@ def create_store_product(
     with panel_connection(request) as conn:
         admin = authenticate_panel_admin(conn, credentials, request)
         code = secrets.token_hex(12)
+        price, attributes = form.variant_pricing({})
         return save_new_product(ProductCreate(
-            productId=code, name=form.name, category=form.category, description=form.description,
+            productId=code, name=form.name, category=store_category_id(conn, form.category), description=form.description,
             createdByAdmin=admin["name"],
-            variants=[VariantCreate(variantId=code, sku=code, unitPriceToman=form.price, stock=form.stock,
-                                    attributes={"storefront": form.display_fields()})],
+            variants=[VariantCreate(variantId=code, sku=code, unitPriceToman=price, stock=form.stock,
+                                    attributes=attributes)],
         ), conn)
 
 
@@ -1122,17 +1231,19 @@ def update_store_product(
 ) -> dict[str, Any]:
     with panel_connection(request) as conn:
         authenticate_panel_admin(conn, credentials, request)
+        category_id = store_category_id(conn, form.category)
         row = conn.execute("SELECT * FROM product_variants WHERE variant_id = %s AND active FOR UPDATE", (variant_id,)).fetchone()
         if row is None:
             raise HTTPException(404, detail={"code": "VARIANT_NOT_FOUND"})
         conn.execute(
             "UPDATE products SET name = %s, category = %s, description = %s, updated_at = %s WHERE product_id = %s",
-            (form.name, form.category, form.description, utc_now(), row["product_id"]),
+            (form.name, category_id, form.description, utc_now(), row["product_id"]),
         )
+        price, attributes = form.variant_pricing(row["attributes"])
         return save_variant(row["product_id"], variant_id, VariantUpdate(
             sku=row["sku"], color=row["color"], active=row["active"],
-            attributes={**row["attributes"], "storefront": form.display_fields()},
-            unitPriceToman=form.price, stock=form.stock,
+            attributes=attributes,
+            unitPriceToman=price, stock=form.stock,
         ), conn)
 
 
@@ -1217,11 +1328,30 @@ def panel_orders_json(
     request: Request,
     credentials: Annotated[HTTPBasicCredentials, Depends(require_panel_credentials)],
     offset: Annotated[int, Query(ge=0)] = 0,
+    shipping: Literal["all", "shipped", "awaiting"] = "all",
 ) -> JSONResponse:
     with panel_connection(request) as conn:
         admin = authenticate_panel_admin(conn, credentials, request)
-        page = read_order_page(conn, None, limit=30, offset=offset)
-    return JSONResponse({**page, "adminName": admin["name"]}, headers={"Cache-Control": "no-store"})
+        page = read_order_page(conn, None, limit=30, offset=offset, shipping=shipping)
+    return JSONResponse({**page, "shipping": shipping, "adminName": admin["name"]}, headers={"Cache-Control": "no-store"})
+
+
+@app.post("/admin/api/orders/{order_code}/shipment")
+def record_order_shipment(
+    request: Request, order_code: OrderCode,
+    credentials: Annotated[HTTPBasicCredentials, Depends(require_panel_credentials)],
+    _: Annotated[Literal["shipment"], Header(alias="X-Admin-Action")],
+) -> dict[str, bool]:
+    with panel_connection(request) as conn:
+        admin = authenticate_panel_admin(conn, credentials, request)
+        row = conn.execute(
+            """UPDATE orders SET shipped_at = now(), shipped_by_admin_name = %s, updated_at = now()
+               WHERE order_code = %s AND status = 'approved' AND shipped_at IS NULL RETURNING id""",
+            (admin["name"], order_code),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(409, detail={"code": "ORDER_CANNOT_BE_SHIPPED"})
+    return {"ok": True}
 
 
 @app.post("/admin/orders/decision")
@@ -1517,12 +1647,77 @@ def submit_store_review(payload: StoreReview, customer: CheckoutCustomer) -> dic
     return {"ok": True}
 
 
-@app.get("/admin/api/reviews")
-def panel_reviews(request: Request, credentials: Annotated[HTTPBasicCredentials, Depends(require_panel_credentials)]) -> JSONResponse:
+class SupportTicketReply(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    reply: str = Field(min_length=1, max_length=3000)
+
+
+@app.get("/admin/api/support/tickets")
+def admin_support_tickets(request: Request, credentials: Annotated[HTTPBasicCredentials, Depends(require_panel_credentials)]) -> JSONResponse:
     with panel_connection(request) as conn:
         authenticate_panel_admin(conn, credentials, request)
         rows = conn.execute(
-            "SELECT id, name, comment FROM public.store_reviews WHERE status = 'pending' ORDER BY id LIMIT 50"
+            """SELECT t.id, t.parent_id, root.customer_id AS sender_id, root.closed_at, t.question, t.created_at,
+                      t.reply, t.answered_by, t.answered_at, t.answered_channel,
+                      COALESCE(c.username, 'مهمان') AS username
+               FROM public.support_tickets t
+               JOIN public.support_tickets root ON root.id = COALESCE(t.parent_id, t.id)
+               LEFT JOIN public.customers c ON c.id = root.customer_id
+               ORDER BY (t.answered_at IS NOT NULL), t.id DESC LIMIT 100"""
+        ).fetchall()
+    return JSONResponse(jsonable_encoder(rows), headers={"Cache-Control": "no-store"})
+
+
+@app.put("/admin/api/support/tickets/{ticket_id}")
+def reply_to_support_ticket(
+    request: Request, ticket_id: int, payload: SupportTicketReply,
+    credentials: Annotated[HTTPBasicCredentials, Depends(require_panel_credentials)],
+    _: Annotated[Literal["support"], Header(alias="X-Admin-Action")],
+) -> dict[str, bool]:
+    with panel_connection(request) as conn:
+        admin = authenticate_panel_admin(conn, credentials, request)
+        row = conn.execute(
+            """UPDATE public.support_tickets
+               SET reply = %s, answered_by = %s, answered_at = now(), answered_channel = 'admin_panel'
+               WHERE id = %s AND answered_at IS NULL AND EXISTS (
+                   SELECT 1 FROM public.support_tickets root
+                   WHERE root.id = COALESCE(support_tickets.parent_id, support_tickets.id) AND root.closed_at IS NULL
+               ) RETURNING id""",
+            (payload.reply, admin["name"], ticket_id),
+        ).fetchone()
+        if not row:
+            raise HTTPException(409, detail={"code": "SUPPORT_TICKET_ALREADY_ANSWERED"})
+    return {"ok": True}
+
+
+@app.post("/admin/api/support/tickets/{ticket_id}/close")
+def close_admin_support_ticket(
+    request: Request, ticket_id: int,
+    credentials: Annotated[HTTPBasicCredentials, Depends(require_panel_credentials)],
+    _: Annotated[Literal["support"], Header(alias="X-Admin-Action")],
+) -> dict:
+    with panel_connection(request) as conn:
+        authenticate_panel_admin(conn, credentials, request)
+        row = conn.execute(
+            """UPDATE public.support_tickets SET closed_at = COALESCE(closed_at, now())
+               WHERE id = %s AND parent_id IS NULL RETURNING id""", (ticket_id,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(404, detail={"code": "TICKET_NOT_FOUND"})
+    return {"ok": True}
+
+
+@app.get("/admin/api/reviews")
+def panel_reviews(
+    request: Request, credentials: Annotated[HTTPBasicCredentials, Depends(require_panel_credentials)],
+    status: Literal["pending", "approved", "rejected"] = "pending",
+    offset: Annotated[int, Query(ge=0)] = 0,
+) -> JSONResponse:
+    with panel_connection(request) as conn:
+        authenticate_panel_admin(conn, credentials, request)
+        rows = conn.execute(
+            "SELECT id, name, comment FROM public.store_reviews WHERE status = %s ORDER BY id LIMIT 50 OFFSET %s",
+            (status, offset),
         ).fetchall()
     return JSONResponse(rows, headers={"Cache-Control": "no-store"})
 
@@ -1541,6 +1736,18 @@ def moderate_review(
         ).fetchone()
         if row is None:
             raise HTTPException(409, detail={"code": "REVIEW_ALREADY_PROCESSED"})
+    return {"ok": True}
+
+
+@app.delete("/admin/api/reviews/{review_id}")
+def delete_review(
+    request: Request, review_id: int,
+    credentials: Annotated[HTTPBasicCredentials, Depends(require_panel_credentials)],
+    _: Annotated[Literal["review"], Header(alias="X-Admin-Action")],
+) -> dict[str, bool]:
+    with panel_connection(request) as conn:
+        authenticate_panel_admin(conn, credentials, request)
+        conn.execute("DELETE FROM public.store_reviews WHERE id = %s", (review_id,))
     return {"ok": True}
 
 

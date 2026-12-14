@@ -15,7 +15,7 @@
     button[aria-pressed=true] { font-weight: bold; border-color: #444; }
     [hidden] { display: none; }
   </style>
-  <script src="/account/client.js?v=customer-signup-8" defer></script>
+  <script src="/account/client.js?v=customer-signup-10" defer></script>
 </head>
 <body>
   <main>
@@ -24,7 +24,6 @@
     <nav id="account-nav" aria-label="حساب مشتری">
       <button id="show-login" type="button" aria-pressed="true">ورود</button>
       <button id="show-signup" type="button" aria-pressed="false">ثبت‌نام</button>
-      <button id="show-code" type="button" aria-pressed="false">وارد کردن کد ایمیل</button>
     </nav>
     <p id="feedback" role="status" aria-live="polite"></p>
     <section id="confirmation" hidden>
@@ -47,7 +46,7 @@
         <label>نام کاربری<input name="username" dir="auto" autocomplete="nickname" required></label>
         <label>شماره موبایل<input type="tel" name="mobile" dir="ltr" autocomplete="tel-national" inputmode="numeric"
                                  required pattern="[0۰٠][9۹٩][0-9۰-۹٠-٩]{9}" maxlength="11"></label>
-        <label>ایمیل (اختیاری)<input type="email" name="email" dir="ltr" autocomplete="email" maxlength="254"></label>
+        <label>ایمیل<input type="email" name="email" dir="ltr" autocomplete="email" maxlength="254" required></label>
         <label>رمز عبور<input type="password" name="password" dir="ltr" autocomplete="new-password" required
                               minlength="4" aria-describedby="signup-password-hint"></label>
         <small id="signup-password-hint">حداقل ۴ نویسه</small>
